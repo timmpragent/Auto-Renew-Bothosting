@@ -302,6 +302,9 @@ def format_countdown(countdown_str: str) -> str:
 
 # 归一化日期为 YYYY/MM/DD
 def normalize_date(date_str: str) -> str:
+    m = re.match(r"(\d{4})年(\d{1,2})月(\d{1,2})日", date_str)
+    if m:
+        return f"{m.group(1)}/{int(m.group(2)):02d}/{int(m.group(3)):02d}"
     parts = date_str.split('/')
     if len(parts) == 3:
         if len(parts[2]) == 4:   # MM/DD/YYYY
@@ -313,10 +316,11 @@ def normalize_date(date_str: str) -> str:
 DATE_RE = r"(\d{4}/\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}/\d{4})"
 
 # 获取过期日期
-DATE_RE = r"(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
+DATE_RE = r"(\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
 def extract_expiry_date(page_source: str) -> str:
     patterns = [
-        r"[Ee]xpires\s*[:\-]?\s*" + DATE_RE,   # 优先匹配包含 "Expires" 的
+        r"(?:[Ee]xpires|到期)\s*[:\-]?\s*" + DATE_RE,   # 优先匹配 Expires/到期 后的日期
+        DATE_RE + r"\s*到期",                  # 中文格式: 2026年12月21日 到期
         DATE_RE,                                # 兜底匹配
     ]
     
@@ -435,6 +439,8 @@ def main():
         outer_renew_selector = None
         countdown_text = None
         possible_selectors = [
+            'type:button("续期免费套餐")',
+            'button:contains("续期免费套餐")',
             'type:button("Renew free plan")',
             'button:contains("Renew free plan")',
             '[class*="btn btn-primary btn-sm"]',
@@ -450,7 +456,7 @@ def main():
                         countdown_text = match.group(1)
                         print(f"⏳ 续期冷却中, 未到续期时间: '{button_text}'")
                         break
-                    elif "Renew" in button_text:
+                    elif "Renew" in button_text or "续期" in button_text:
                         outer_renew_selector = selector
                         print(f"✅ 续期按钮可用: '{button_text}'")
                         break
@@ -560,14 +566,15 @@ def main():
                     )
                 )
             else:
-                print("ℹ️ 未找到续期按钮或倒计时，状态未知")
+                print("❌ 未找到续期按钮或倒计时，状态未知，判定失败")
                 send_telegram_message(
                     format_notification(
-                        "ℹ️ 无需续期",
-                        extra="当前状态未知，请手动检查",
+                        "❌ 续期失败",
+                        error="未找到续期按钮或倒计时，状态未知",
                         expiry_date=current_expiry or "（未获取到）"
                     )
                 )
+                raise SystemExit(1)
 
         print("🏁 脚本执行完毕")
 
