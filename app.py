@@ -177,8 +177,12 @@ async def main():
                 pass
             await tab.sleep(5)
             pre = unwrap(await tab.evaluate(
-                "(()=>{var bs=document.querySelectorAll('button,a');"
-                "for(var i=0;i<bs.length;i++){if(bs[i].innerText&&bs[i].innerText.includes('Sign in with email')){bs[i].click();return 'clicked-signin';}}"
+                "(()=>{var els=document.querySelectorAll('button,a,[role=button],div,span');var best=null;"
+                "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();"
+                "if(t==='Sign in with email'||t==='Continue with email'){best=els[i];break;}}"
+                "if(!best){for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();"
+                "if(t.includes('Sign in with email')&&t.length<40){best=els[i];break;}}}"
+                "if(best){best.scrollIntoView();best.click();return 'clicked '+best.tagName+' '+(best.className||'').slice(0,60);}"
                 "return 'no-signin-btn';})()", return_by_value=True))
             print(f"🖱️ Sign in with email 入口: {pre}")
             await tab.sleep(random.uniform(2, 4))
