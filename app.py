@@ -176,15 +176,24 @@ async def main():
             except Exception:
                 pass
             await tab.sleep(5)
-            pre = unwrap(await tab.evaluate(
+            coords = unwrap(await tab.evaluate(
                 "(()=>{var els=document.querySelectorAll('button,a,[role=button],div,span');var best=null;"
                 "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();"
                 "if(t==='Sign in with email'||t==='Continue with email'){best=els[i];break;}}"
-                "if(!best){for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();"
-                "if(t.includes('Sign in with email')&&t.length<40){best=els[i];break;}}}"
-                "if(best){best.scrollIntoView();best.click();return 'clicked '+best.tagName+' '+(best.className||'').slice(0,60);}"
-                "return 'no-signin-btn';})()", return_by_value=True))
-            print(f"🖱️ Sign in with email 入口: {pre}")
+                "if(!best)return '';"
+                "best.scrollIntoView({block:'center'});var r=best.getBoundingClientRect();"
+                "return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)+','+best.tagName;})()",
+                return_by_value=True))
+            print(f"🖱️ Sign in with email 入口坐标: {coords}")
+            if coords:
+                cx, cy = [int(v) for v in str(coords).split(",")[:2]]
+                try:
+                    await tab.mouse_move(cx + random.randint(-40, 40), cy + random.randint(-20, 20))
+                    await tab.sleep(random.uniform(0.4, 0.9))
+                    await tab.mouse_click(cx, cy)
+                    print("🖱️ 已真实鼠标点击入口")
+                except Exception as e:
+                    print(f"⚠️ 真实鼠标点击失败: {e}")
             await tab.sleep(random.uniform(2, 4))
             email_el = None
             for _ in range(10):
