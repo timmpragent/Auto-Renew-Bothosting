@@ -185,6 +185,21 @@ async def main():
                 "return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)+','+best.tagName;})()",
                 return_by_value=True))
             print(f"🖱️ Sign in with email 入口坐标: {coords}")
+            hit = unwrap(await tab.evaluate(
+                "(()=>{var e=document.elementFromPoint(683,544);"
+                "return 'dpr='+window.devicePixelRatio+' vw='+window.innerWidth+'x'+window.innerHeight"
+                "+' hit='+(e?e.tagName+' '+(e.innerText||'').slice(0,40):'none')"
+                "+' inputs='+document.querySelectorAll('input').length;})()",
+                return_by_value=True))
+            print(f"   [diag-hit] {hit}")
+            try:
+                el = await tab.find("Sign in with email", timeout=5)
+                if el:
+                    await el.click()
+                    print("🖱️ 已用元素 click 点入口")
+                    await tab.sleep(random.uniform(2, 4))
+            except Exception as e:
+                print(f"⚠️ 元素 click 失败: {e}")
             if coords:
                 cx, cy = [int(v) for v in str(coords).split(",")[:2]]
                 try:
