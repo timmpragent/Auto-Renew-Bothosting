@@ -1,330 +1,610 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Bot-Hosting 自动续期（nodriver 版）"""
-import asyncio, os, re, sys, time, random, subprocess, shutil
 
-try:
-    import zendriver as uc
-except ImportError:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "zendriver"])
-    import zendriver as uc
+import os, re, sys, time, random, requests, subprocess,ctypes
+from seleniumbase import SB
 
-EMAIL = os.environ.get("EMAIL") or ""
-PASSWORD = os.environ.get("PASSWORD") or ""
-BASE = "https://bot-hosting.net"
-IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
-PROXY = os.environ.get("PROXY_SERVER", "").strip() or "socks5://127.0.0.1:1080"
-if PROXY.startswith("http://127.0.0.1"):
-    PROXY = "socks5://127.0.0.1:1080"
+# 环境变量配置(可以直接私库在双引号里填写)
+EMAIL         = os.environ.get("EMAIL") or ""           # 邮箱必填，登录和通知使用
+PASSWORD      = os.environ.get("PASSWORD") or ""        # 主用密码登录方式, 失败时才使用,必须填写
+TG_CHAT_ID    = os.environ.get("TG_CHAT_ID") or ""      # TG chat id,不填写不通知，需和bot token一起填写生效
+TG_BOT_TOKEN  = os.environ.get("TG_BOT_TOKEN") or ""    # TG bot token 
+
+BASE_URL = "https://bot-hosting.net"
 
 if not (EMAIL and PASSWORD):
-    print("未配置 EMAIL/PASSWORD"); sys.exit(1)
+    print("ℹ️ 未配置 EMAIL 和 PASSWORD,脚本终止。")
+    sys.exit(1)
 
-DATE_RE = r"(\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
-
-def unwrap(v):
-    return getattr(v, "value", v)
-
-async def token(tab):
+# 发送tg通知
+def send_telegram_message(message: str):
+    if not TG_BOT_TOKEN or not TG_CHAT_ID:
+        print("⚠️ Telegram 未配置，跳过通知")
+        return
+    url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
     try:
-        v = await tab.evaluate(
-            "(()=>{try{if(window.turnstile&&window.turnstile.getResponse){var t=window.turnstile.getResponse();if(t)return t;}}catch(e){}"
-            "var el=document.querySelector('input[name=\"cf-turnstile-response\"]');return el?(el.value||''):'';})()",
-            return_by_value=True)
-        v = unwrap(v)
-        return v if isinstance(v, str) else ""
-    except Exception:
-        return ""
-
-async def handle_turnstile(tab, tag):
-    print(f"🛡️ 处理 {tag} Turnstile...")
-    for i in range(1, 7):
-        if await token(tab):
-            print(f"✅ {tag} Turnstile已通过"); return True
-        # 定位 widget 并真人式点击复选框位置
-        try:
-            coords = unwrap(await tab.evaluate(
-                "(()=>{var els=document.querySelectorAll('iframe[src*=\"challenges.cloudflare.com\"],.cf-turnstile');"
-                "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();"
-                "if(r.width>50&&r.height>20){els[i].scrollIntoView({block:'center'});"
-                "var r2=els[i].getBoundingClientRect();return Math.round(r2.x+30)+','+Math.round(r2.y+r2.height/2);}}return '';})()",
-                return_by_value=True))
-        except Exception:
-            coords = ""
-        if coords and "," in str(coords):
-            x, y = [int(v) for v in str(coords).split(",")]
-            print(f"🖱️ 第 {i} 次点击 Turnstile ({x},{y})")
-            try:
-                await tab.mouse_move(x - random.randint(60, 140), y - random.randint(30, 80))
-                await tab.sleep(random.uniform(0.4, 0.9))
-                await tab.mouse_move(x, y)
-                await tab.sleep(random.uniform(0.3, 0.7))
-                await tab.mouse_click(x, y)
-            except Exception as e:
-                print(f"⚠️ 鼠标点击失败: {e}")
-                try:
-                    el = await tab.select('iframe[src*="challenges.cloudflare.com"]', timeout=3)
-                    await el.mouse_click()
-                except Exception:
-                    pass
-        else:
-            print("⚠️ 未定位到 Turnstile widget，等待加载")
-            try:
-                diag = unwrap(await tab.evaluate(
-                    "location.href+' | '+document.title+' | iframes='+document.querySelectorAll('iframe').length"
-                    "+' | ts='+document.querySelectorAll('[class*=turnstile],[id*=turnstile],input[name=\"cf-turnstile-response\"]').length"
-                    "+' | window.turnstile='+typeof window.turnstile"
-                    "+' | body='+(document.body?document.body.innerText.slice(0,160):'')",
-                    return_by_value=True))
-                print(f"   [diag] {diag}")
-            except Exception as e:
-                print(f"   [diag] 失败: {e}")
-            try:
-                info = unwrap(await tab.evaluate(
-                    "(()=>{var els=document.querySelectorAll('[class*=turnstile],[id*=turnstile],input[name=\"cf-turnstile-response\"]');"
-                    "var out=[];for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();"
-                    "out.push(els[i].tagName+' class='+(els[i].className||'')+' id='+(els[i].id||'')+' '+Math.round(r.width)+'x'+Math.round(r.height)"
-                    "+' sitekey='+(els[i].getAttribute('data-sitekey')||''));}return out.join(' ; ');})()",
-                    return_by_value=True))
-                print(f"   [diag-el] {info}")
-                await tab.evaluate("try{window.turnstile&&window.turnstile.execute&&window.turnstile.execute()}catch(e){}")
-                print("   [diag] 已调用 turnstile.execute()")
-                rendered = unwrap(await tab.evaluate(
-                    "(()=>{if(window.__ts_rendered)return 'already';"
-                    "var d=document.createElement('div');d.id='manual-ts';"
-                    "d.style.cssText='position:fixed;left:20px;top:20px;z-index:999999;background:#fff;padding:10px;width:320px;height:80px;min-height:65px';"
-                    "document.body.appendChild(d);window.__ts_token='';"
-                    "try{window.__ts_id=window.turnstile.render('#manual-ts',{sitekey:'0x4AAAAAADQmbqPdInKayDXc',"
-                    "appearance:'always',execution:'render',callback:function(t){window.__ts_token=t;},'error-callback':function(c){window.__ts_err=c;},'expired-callback':function(){window.__ts_err='expired';}});window.__ts_rendered=true;try{window.turnstile.execute(window.__ts_id);}catch(e){}return 'rendered+execute '+window.__ts_id;}"
-                    "catch(e){return 'err '+e}})()",
-                    return_by_value=True))
-                print(f"   [diag] 手动渲染: {rendered}")
-                err = unwrap(await tab.evaluate("window.__ts_err||''", return_by_value=True))
-                if err:
-                    print(f"   [diag] Turnstile 错误码: {err}")
-            except Exception as e:
-                print(f"   [diag-el] 失败: {e}")
-            try:
-                el = await tab.select('iframe[src*="challenges.cloudflare.com"]', timeout=3)
-                if el:
-                    print("🖱️ 直接点击 Turnstile iframe 元素")
-                    await el.mouse_click()
-            except Exception:
-                pass
-        for _ in range(8):
-            await tab.sleep(2)
-            extra = unwrap(await tab.evaluate("window.__ts_token||''", return_by_value=True))
-            if extra:
-                print(f"✅ {label} Turnstile 已通过（手动渲染）")
-                return True
-            if await token(tab):
-                print(f"✅ {tag} Turnstile已通过"); return True
-    print(f"❌ {tag} Turnstile未通过")
-    return bool(await token(tab))
-
-async def expiry(tab):
-    try:
-        text = unwrap(await tab.evaluate("document.body.innerText", return_by_value=True)) or ""
-    except Exception:
-        text = ""
-    m = re.search(DATE_RE + r"\s*到期", text) or re.search(r"到期\s*[:\-]?\s*" + DATE_RE, text)
-    return (m.group(1) if m else None), text
-
-async def main():
-    print("Bot-hosting 自动续期 (zendriver)")
-    args = ["--window-size=1366,900", "--lang=zh-CN", "--no-sandbox", "--disable-dev-shm-usage"]
-    if IS_PROXY:
-        print(f"🔗 挂载代理: {PROXY}")
-        args.append(f"--proxy-server={PROXY}")
-    else:
-        print("🌐 未使用代理（直连）")
-    exe = shutil.which("google-chrome") or shutil.which("google-chrome-stable") or shutil.which("chromium") or shutil.which("chromium-browser")
-    print(f"Chrome 路径: {exe}")
-    try:
-        print(subprocess.check_output([exe, "--version"], text=True).strip())
+        requests.post(url, json={"chat_id": TG_CHAT_ID, "text": message}, timeout=10)
+        print("✅ Telegram 通知已发送")
     except Exception as e:
-        print(f"Chrome 版本获取失败: {e}")
-    browser = None
-    import tempfile
-    for label, kwargs in [
-        ("headed", dict(headless=False, browser_args=args, no_sandbox=True, browser_executable_path=exe)),
-        ("headless", dict(headless=True, browser_args=args, no_sandbox=True, browser_executable_path=exe)),
-    ]:
-        for i in range(1, 4):
-            try:
-                print(f"尝试启动浏览器: {label} 第{i}次")
-                browser = await uc.start(user_data_dir=tempfile.mkdtemp(prefix="bh-chrome-"), **kwargs)
-                print(f"✅ 浏览器启动成功: {label}")
-                break
-            except Exception as e:
-                print(f"⚠️ {label} 第{i}次启动失败: {type(e).__name__}: {str(e)[:200]}")
-                await asyncio.sleep(3)
-        if browser is not None:
-            break
-    if browser is None:
-        print("❌ 浏览器启动全部失败"); sys.exit(1)
-    try:
-        tab = await browser.get(f"{BASE}/login")
-        login_ok = False
-        for attempt in range(1, 4):
-            print(f"🔁 登录尝试 {attempt}/3")
-            await tab.get(f"{BASE}/login")
-            await tab.sleep(4)
-            try:
-                btn = await tab.select('button[type="submit"]', timeout=10)
-                await btn.mouse_click()
-            except Exception:
-                pass
-            print("⏳ 点击 Continue 后等待 12 秒让 Turnstile 渲染")
-            await tab.sleep(12)
-            d = unwrap(await tab.evaluate(
-                "'iframes='+document.querySelectorAll('iframe').length+' ts='+typeof window.turnstile",
-                return_by_value=True))
-            print(f"   [diag-after-continue] {d}")
-            coords = unwrap(await tab.evaluate(
-                "(()=>{var els=document.querySelectorAll('button,a,[role=button],div,span');var best=null;"
-                "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();"
-                "if(t==='Sign in with email'||t==='Continue with email'){best=els[i];break;}}"
-                "if(!best)return '';"
-                "best.scrollIntoView({block:'center'});var r=best.getBoundingClientRect();"
-                "return Math.round(r.left+r.width/2)+','+Math.round(r.top+r.height/2)+','+best.tagName;})()",
-                return_by_value=True))
-            print(f"🖱️ Sign in with email 入口坐标: {coords}")
-            hit = unwrap(await tab.evaluate(
-                "(()=>{var e=document.elementFromPoint(683,544);"
-                "return 'dpr='+window.devicePixelRatio+' vw='+window.innerWidth+'x'+window.innerHeight"
-                "+' hit='+(e?e.tagName+' '+(e.innerText||'').slice(0,40):'none')"
-                "+' inputs='+document.querySelectorAll('input').length;})()",
-                return_by_value=True))
-            print(f"   [diag-hit] {hit}")
-            inputs_info = unwrap(await tab.evaluate(
-                "(()=>{var out=[];var els=document.querySelectorAll('input');"
-                "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();"
-                "out.push(els[i].type+'/'+(els[i].name||'')+' '+Math.round(r.width)+'x'+Math.round(r.height)"
-                "+' vis='+getComputedStyle(els[i]).visibility+' disp='+getComputedStyle(els[i]).display);}"
-                "var btns=document.querySelectorAll('button');var bo=[];"
-                "for(var i=0;i<btns.length;i++){bo.push((btns[i].innerText||'').trim().slice(0,30)+' dis='+btns[i].disabled);}"
-                "return out.join(' ; ')+' || buttons: '+bo.join(' ; ');})()",
-                return_by_value=True))
-            print(f"   [diag-inputs] {inputs_info}")
-            try:
-                el = await tab.find("Sign in with email", timeout=5)
-                if el:
-                    await el.click()
-                    print("🖱️ 已用元素 click 点入口")
-                    await tab.sleep(random.uniform(2, 4))
-            except Exception as e:
-                print(f"⚠️ 元素 click 失败: {e}")
-            if coords:
-                cx, cy = [int(v) for v in str(coords).split(",")[:2]]
-                try:
-                    await tab.mouse_move(cx + random.randint(-40, 40), cy + random.randint(-20, 20))
-                    await tab.sleep(random.uniform(0.4, 0.9))
-                    await tab.mouse_click(cx, cy)
-                    print("🖱️ 已真实鼠标点击入口")
-                except Exception as e:
-                    print(f"⚠️ 真实鼠标点击失败: {e}")
-            await tab.sleep(random.uniform(2, 4))
-            email_el = None
-            for _ in range(10):
-                email_el = await tab.select('input[type="email"]', timeout=3)
-                if email_el:
-                    break
-                await tab.sleep(2)
-            if not email_el:
-                diag = unwrap(await tab.evaluate("location.href+' | '+document.title", return_by_value=True))
-                print(f"⚠️ 邮箱框未找到 页面: {diag}")
-                await tab.sleep(5)
-                continue
-            await email_el.click()
-            await email_el.send_keys(EMAIL)
-            await tab.sleep(random.uniform(0.8, 1.6))
-            clicked = unwrap(await tab.evaluate(
-                "(()=>{var bs=document.querySelectorAll('button');"
-                "for(var i=0;i<bs.length;i++){if(bs[i].innerText.includes('Continue with email')||bs[i].innerText.includes('Sign in with email')){bs[i].click();return 'clicked';}}"
-                "return 'not-found';})()", return_by_value=True))
-            print(f"🖱️ Continue with email: {clicked}")
-            await tab.sleep(random.uniform(2, 4))
-            pw_el = None
-            for _ in range(10):
-                pw_el = await tab.select('input[type="password"]', timeout=3)
-                if pw_el:
-                    break
-                await tab.sleep(2)
-            if not pw_el:
-                diag = unwrap(await tab.evaluate(
-                    "location.href+' | '+(document.body?document.body.innerText.slice(0,200):'')", return_by_value=True))
-                print(f"⚠️ 密码框未找到 页面: {diag}")
-                await tab.sleep(5)
-                continue
-            await pw_el.click()
-            await pw_el.send_keys(PASSWORD)
-            await tab.sleep(random.uniform(1.5, 3))
-            if not await handle_turnstile(tab, "登录"):
-                print("⚠️ Turnstile 未拿到 token，仍提交登录试一次（可能是隐形验证，提交时触发）")
-            btn = await tab.select('button[type="submit"]', timeout=10)
-            await btn.mouse_click()
-            print("🖱️ 提交登录")
-            await tab.sleep(7)
-            await tab.get(f"{BASE}/dash/billings")
-            await tab.sleep(4)
-            url = unwrap(await tab.evaluate("location.href", return_by_value=True))
-            print(f"📝 当前URL: {url}")
-            if url and "/dash/billings" in url and "/login" not in url:
-                login_ok = True
-                print("✅ 登录成功，到达账单页")
-                break
-            print("❌ 登录后未到达账单页")
-            await tab.sleep(5)
-        if not login_ok:
-            print("❌ 登录失败"); sys.exit(1)
+        print(f"❌ Telegram 发送失败: {e}")
 
-        cur, text = await expiry(tab)
-        print(f"📅 当前到期日期: {cur}")
-        m = re.search(r"(\d{1,2}:\d{2}:\d{2})\s*后可续期", text)
-        if m:
-            print(f"⏳ 续期冷却中: {m.group(1)} 后可续期"); return
-
-        # 点续期按钮
-        clicked = False
-        for sel_text in ("续期免费套餐", "Renew free plan"):
-            try:
-                el = await tab.find(sel_text, best_match=True, timeout=5)
-                await el.mouse_click(); clicked = True
-                print(f"🔄 点击续期按钮: {sel_text}"); break
-            except Exception:
-                continue
-        if not clicked:
-            print("❌ 未找到续期按钮"); sys.exit(1)
-        await tab.sleep(6)
-        if not await handle_turnstile(tab, "续期弹窗"):
-            print("❌ 弹窗 Turnstile 未通过"); sys.exit(1)
-        await tab.sleep(2)
-        done = False
-        for sel_text in ("续期 4 天", "Renew 4 days", "Renew"):
-            try:
-                el = await tab.find(sel_text, best_match=True, timeout=5)
-                await el.mouse_click(); done = True
-                print(f"✅ 点击确认续期: {sel_text}"); break
-            except Exception:
-                continue
-        if not done:
-            print("❌ 未找到确认续期按钮"); sys.exit(1)
-        await tab.sleep(6)
-        await tab.get(f"{BASE}/dash/billings")
-        await tab.sleep(4)
-        new, text2 = await expiry(tab)
-        print(f"📅 新到期日期: {new}")
-        m2 = re.search(r"(\d{1,2}:\d{2}:\d{2})\s*后可续期", text2)
-        if (new and cur and new != cur) or m2:
-            print("✅ 续期成功")
+# 通知格式
+def format_notification(status: str, extra: str = "", error: str = "", expiry_date: str = "") -> str:
+    local_time = time.gmtime(time.time() + 8 * 3600)
+    now = time.strftime("%Y-%m-%d %H:%M:%S", local_time)
+    if '@' in EMAIL:
+        name, domain = EMAIL.split('@', 1)
+        if len(name) > 4:
+            masked_email = f"{name[:2]}****{name[-2:]}@{domain}"
         else:
-            print("⚠️ 续期结果未知，到期日期未变化"); sys.exit(1)
-    finally:
+            masked_email = f"{name}@{domain}"
+    else:
+        masked_email = EMAIL[:2] + '****' 
+    
+    lines = [
+        "🇫🇮 Bot-hosting 续期通知",
+        "",
+        f"{status}",
+        f"👤 登录账户: {masked_email}",
+    ]
+    if expiry_date:
+        lines.append(f"📅 到期时间: {expiry_date}")
+    if extra:
+        lines.append(extra)
+    if error:
+        lines.append(f"⚠️ 错误信息: {error}")
+    lines.append(f"⏱️ 登录时间: {now}")
+    return "\n".join(lines)
+
+# ---------- 基础工具 ----------
+def js(sb, script, default=None, errors=None):
+    try:
+        result = sb.execute_script(script)
+        return default if result is None else result
+    except Exception as e:
+        if errors is not None:
+            errors.append(f"execute_script: {type(e).__name__}: {e}")
         try:
-            browser.stop()
+            result = sb.cdp.evaluate("(function(){ " + script + " })()")
+            return default if result is None else result
+        except Exception as e2:
+            if errors is not None:
+                errors.append(f"cdp.evaluate: {type(e2).__name__}: {e2}")
+            return default
+
+# Turnstile 定位失败时的现场诊断快照
+def diag_turnstile_dom(sb, errors=None):
+    snap = js(sb, """
+        var out = [];
+        var ifr = document.querySelectorAll('iframe');
+        out.push('top-doc iframes: ' + ifr.length);
+        for (var i = 0; i < ifr.length; i++) {
+            var r = ifr[i].getBoundingClientRect();
+            out.push('iframe w=' + Math.round(r.width) + ' h=' + Math.round(r.height) + ' src=' + (ifr[i].src || '').slice(0, 90));
+        }
+        var ts = document.querySelectorAll('[class*="turnstile"], [id*="turnstile"], input[name="cf-turnstile-response"]');
+        out.push('turnstile-ish elements: ' + ts.length);
+        for (var j = 0; j < ts.length; j++) {
+            var rr = ts[j].getBoundingClientRect();
+            var cls = (typeof ts[j].className === 'string') ? ts[j].className : (ts[j].getAttribute('class') || '');
+            out.push(' - ' + ts[j].tagName + ' class=' + cls + ' w=' + Math.round(rr.width) + ' h=' + Math.round(rr.height));
+        }
+        out.push('window.turnstile=' + (typeof window.turnstile) + ' readyState=' + document.readyState);
+        return out.join('\\n');
+    """, "")
+    for line in str(snap).splitlines():
+        print("   [diag] " + line)
+    if errors:
+        for err in errors:
+            print("   [diag][exec-error] " + str(err)[:200])
+
+#  页面注入脚本
+# Turnstile token（官方 JS 接口 或 表单隐藏域），未通过时为空串
+TURNSTILE_TOKEN_JS = """
+try { if (window.turnstile && window.turnstile.getResponse) {
+        var t = window.turnstile.getResponse(); if (t) return t; } } catch (e) {}
+var el = document.querySelector('input[name="cf-turnstile-response"]');
+return el ? (el.value || '') : '';
+"""
+
+TURNSTILE_EXISTS_JS = """
+return document.querySelector(
+    'input[name="cf-turnstile-response"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile'
+) !== null;
+"""
+TS_COORDS_JS = """
+function findWidget(root) {
+    var els = root.querySelectorAll(
+        'iframe[src*="challenges.cloudflare.com"], .cf-turnstile, [id*="cf-chl"]');
+    for (var i = 0; i < els.length; i++) {
+        var r = els[i].getBoundingClientRect();
+        if (r.width > 50 && r.height > 20) return els[i];
+    }
+    var all = root.querySelectorAll('*');
+    for (var j = 0; j < all.length; j++) {
+        if (all[j].shadowRoot) {
+            var f = findWidget(all[j].shadowRoot);
+            if (f) return f;
+        }
+    }
+    return null;
+}
+function boxFromTokenInput() {
+    var el = document.querySelector('input[name="cf-turnstile-response"]');
+    var cur = el ? el.parentElement : null;
+    for (var k = 0; k < 6 && cur; k++) {
+        var r = cur.getBoundingClientRect();
+        if (r.width > 100 && r.width < 600 && r.height > 30 && r.height < 140) return cur;
+        cur = cur.parentElement;
+    }
+    return null;
+}
+var hit = findWidget(document) || boxFromTokenInput();
+if (!hit) return null;
+try { hit.scrollIntoView({block: 'center'}); } catch (e) {}
+var hr = hit.getBoundingClientRect();
+return {cx: Math.round(hr.x + 30), cy: Math.round(hr.y + hr.height / 2)};
+"""
+
+# Turnstile 脚本异步渲染，轮询等待组件出现
+def wait_turnstile_present(sb, timeout=12):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if js(sb, TURNSTILE_EXISTS_JS, False):
+            return True
+        time.sleep(1)
+    return False
+
+def _activate_window():
+    if os.name == "nt":
+        return
+
+    for cls in ["chrome", "chromium", "Chromium", "Chrome", "google-chrome"]:
+        try:
+            r = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", cls], capture_output=True, text=True, timeout=3)
+            wids = [w for w in r.stdout.strip().split("\n") if w.strip()]
+            if wids:
+                subprocess.run(["xdotool", "windowactivate", "--sync", wids[0]], timeout=3, stderr=subprocess.DEVNULL)
+                time.sleep(0.2)
+                return
         except Exception:
             pass
+    try:
+        subprocess.run(["xdotool", "getactivewindow", "windowactivate"], timeout=3, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+def _windows_mouse_click(x: int, y: int):
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetCursorPos(int(x), int(y))
+        time.sleep(0.08)
+        user32.mouse_event(0x0002, 0, 0, 0, 0)
+        time.sleep(0.03)
+        user32.mouse_event(0x0004, 0, 0, 0, 0)
+    except Exception:
+        pass
+
+def _xdotool_click(x: int, y: int):
+    if os.name == "nt":
+        _windows_mouse_click(x, y)
+        return
+
+    _activate_window()
+    try:
+        subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y)], timeout=3, stderr=subprocess.DEVNULL)
+        time.sleep(0.15)
+        subprocess.run(["xdotool", "click", "1"], timeout=2, stderr=subprocess.DEVNULL)
+    except Exception:
+        os.system(f"xdotool mousemove {x} {y} click 1 2>/dev/null")
+
+def turnstile_token(sb) -> str:
+    token = js(sb, TURNSTILE_TOKEN_JS, "")
+    return token if isinstance(token, str) else ""
+
+def _click_turnstile(sb, locate_timeout=10) -> bool:
+    coords = None
+    errors = []
+    deadline = time.time() + locate_timeout
+    while time.time() < deadline:
+        coords = js(sb, TS_COORDS_JS, None, errors)
+        if coords:
+            break
+        time.sleep(1)
+    if not coords:
+        print("⚠️ 无法定位 Turnstile 坐标, 打印现场诊断:")
+        diag_turnstile_dom(sb, errors)
+        return False
+
+    try:
+        wi = js(sb, "return '' + (window.screenX || 0) + '|' + (window.screenY || 0) + '|' +"
+                    " window.outerHeight + '|' + window.innerHeight;", "")
+        parts = str(wi).split("|")
+        sx, sy = int(parts[0] or 0), int(parts[1] or 0)
+        bar = int(parts[2] or 800) - int(parts[3] or 768)
+        ax = int(coords["cx"]) + sx
+        ay = int(coords["cy"]) + sy + bar
+        print(f"🖱️ 底层点击 Turnstile ({ax}, {ay})")
+        _xdotool_click(ax, ay)
+        time.sleep(3)
+        return True
+    except Exception as e:
+        print(f"⚠️ 底层点击失败: {e}")
+        return False
+
+def click_turnstile(sb) -> bool:
+    if _click_turnstile(sb):
+        return True
+    coords = js(sb, TS_COORDS_JS)
+    if coords:
+        try:
+            if hasattr(sb, "cdp") and hasattr(sb.cdp, "gui_click_x_y"):
+                print(f"🖱️ 坐标点击 Turnstile ({coords['cx']},{coords['cy']})")
+                sb.cdp.gui_click_x_y(int(coords["cx"]), int(coords["cy"]))
+                return True
+        except Exception as e:
+            print(f"⚠️ 坐标点击失败: {e}")
+    try:
+        if hasattr(sb, "cdp") and hasattr(sb.cdp, "click_captcha"):
+            print("🖱️ 兜底调用cdp点击 ...")
+            sb.cdp.click_captcha()
+            return True
+        print("⚠️ 当前 SeleniumBase 版本无 sb.cdp.click_captcha")
+    except Exception as e:
+        print(f"⚠️ click_captcha 出错: {e}")
+    return False
+
+def solve_turnstile(sb, timeout=90, tag="Turnstile", first_wait=8) -> bool:
+    if turnstile_token(sb):
+        return True
+
+    deadline = time.time() + timeout
+    next_click = time.time() + first_wait
+    clicks = 0
+    while time.time() < deadline:
+        if turnstile_token(sb):
+            print(f"✅ {tag}已通过(已获取 token)")
+            return True
+        if time.time() >= next_click:
+            clicks += 1
+            print(f"🖱️ 第 {clicks} 次点击 Turnstile 验证框...")
+            click_turnstile(sb)
+            next_click = time.time() + 15 + random.uniform(0, 5)
+        time.sleep(2)
+    ok = bool(turnstile_token(sb))
+    print(f"{'✅' if ok else '❌'} {tag}{'已通过' if ok else '未通过'}")
+    return ok
+
+def handle_turnstile(sb) -> bool:
+    print("🛡️ 处理 Turnstile 验证...")
+    # 优先用 SeleniumBase UC 官方方法（CDP 点击 / PyAutoGUI 点击），比坐标点击更不易被判机器人
+    for name in ("solve_captcha", "uc_gui_click_captcha", "uc_gui_handle_captcha"):
+        if turnstile_token(sb):
+            print("✅ Turnstile已通过(已获取 token)")
+            return True
+        fn = getattr(sb, name, None)
+        if not fn:
+            continue
+        try:
+            print(f"🖱️ 尝试 {name} ...")
+            fn()
+            for _ in range(10):
+                sb.sleep(2)
+                if turnstile_token(sb):
+                    print(f"✅ {name} 后 Turnstile已通过")
+                    return True
+        except Exception as e:
+            print(f"⚠️ {name} 出错: {type(e).__name__}: {str(e)[:120]}")
+    return solve_turnstile(sb, timeout=60, tag="Turnstile", first_wait=5)
+    
+# 获取当前出口ip
+def get_current_ip(proxy_server: str = "") -> str:
+    proxies = None
+    if proxy_server:
+        proxies = {"http": proxy_server, "https": proxy_server}
+    response = requests.get("https://api.ip.sb/ip", proxies=proxies, timeout=15)
+    response.raise_for_status()
+    return response.text.strip()
+
+# 时间格式化
+def format_countdown(countdown_str: str) -> str:
+    try:
+        h, m, _ = countdown_str.split(':')
+        h = int(h)
+        m = int(m)
+        if h > 0:
+            return f"{h}h{m}min"
+        else:
+            return f"{m}min"
+    except:
+        return countdown_str
+
+# 归一化日期为 YYYY/MM/DD
+def normalize_date(date_str: str) -> str:
+    m = re.match(r"(\d{4})年(\d{1,2})月(\d{1,2})日", date_str)
+    if m:
+        return f"{m.group(1)}/{int(m.group(2)):02d}/{int(m.group(3)):02d}"
+    parts = date_str.split('/')
+    if len(parts) == 3:
+        if len(parts[2]) == 4:   # MM/DD/YYYY
+            return f"{parts[2]}/{int(parts[0]):02d}/{int(parts[1]):02d}"
+        if len(parts[0]) == 4:   # YYYY/MM/DD
+            return f"{parts[0]}/{int(parts[1]):02d}/{int(parts[2]):02d}"
+    return date_str
+
+DATE_RE = r"(\d{4}/\d{1,2}/\d{1,2}|\d{1,2}/\d{1,2}/\d{4})"
+
+# 获取过期日期
+DATE_RE = r"(\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
+def extract_expiry_date(page_source: str) -> str:
+    patterns = [
+        r"(?:[Ee]xpires|到期)\s*[:\-]?\s*" + DATE_RE,   # 优先匹配 Expires/到期 后的日期
+        DATE_RE + r"\s*到期",                  # 中文格式: 2026年12月21日 到期
+        DATE_RE,                                # 兜底匹配
+    ]
+    
+    for pattern in patterns:
+        match = re.search(pattern, page_source)
+        if match:
+            # match.group(1) 现在能准确拿到完整的日期字符串
+            return normalize_date(match.group(1))
+            
+    return None
+
+# 优先从 DOM 的 st-meta 元素提取到期日期 (不依赖页面语言)
+def get_expiry_from_dom(sb) -> str:
+    for selector in ['span.st-meta', '.st-meta', '[class*="st-meta"]']:
+        try:
+            if sb.is_element_present(selector):
+                match = re.search(DATE_RE, sb.get_text(selector))
+                if match:
+                    return normalize_date(match.group(1))
+        except Exception:
+            pass
+    return None
+
+# 主流程
+def main():
+    print("#" * 25)
+    print("   Bot-hosting 自动续期")
+    print("#" * 25)
+
+    IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
+    PROXY_SERVER = os.environ.get("PROXY_SERVER", "").strip() or "http://127.0.0.1:1080"
+    HEADLESS = os.environ.get("HEADLESS", "false").lower() == "true" 
+
+    sb_kwargs = {"uc": True, "headless": HEADLESS, "locale_code": "en-US"}
+
+    if IS_PROXY:
+        print(f"🔗 挂载代理: {PROXY_SERVER}")
+        sb_kwargs["proxy"] = PROXY_SERVER
+    else:
+        print("🍭 未使用代理，直连访问")
+
+    with SB(**sb_kwargs) as sb:
+        try:
+            ip = get_current_ip(PROXY_SERVER if IS_PROXY else "")
+            print(f"📍 当前出口IP: {ip}")
+        except Exception as e:
+            print(f"⚠️ 获取出口 IP 失败: {e}")
+
+        login_ok = False
+
+        # 账号密码登录（密码不过期，唯一登录方式；整段兜异常，失败只标记 login_ok=False 走统一失败通知）
+        if EMAIL and PASSWORD:
+            print("🚀 启动浏览器...")
+            for attempt in range(1, 4):
+              try:
+                print(f"🔁 登录尝试 {attempt}/3")
+                print(f"🌐 访问 {BASE_URL}/login")
+                (sb.uc_open_with_reconnect(f"{BASE_URL}/login", reconnect_time=4) if hasattr(sb, "uc_open_with_reconnect") else sb.open(f"{BASE_URL}/login"))
+                sb.wait_for_ready_state_complete()
+                sb.sleep(3)
+                sb.click('button[type="submit"]') # 点击 Continue with email 按钮
+                sb.sleep(12)  # 等待页面加载
+                print(f"📧 填写邮箱...")
+                sb.input('input[type="email"]', EMAIL)
+                sb.sleep(1)
+                print(f"🔑 填写密码...")
+                sb.input('input[type="password"]', PASSWORD)
+                sb.sleep(3)
+
+                if wait_turnstile_present(sb):
+                    if not handle_turnstile(sb):
+                        print("❌ 登录界面的 Turnstile 验证失败，尝试兜底点击...")
+                        try:
+                            (sb.cdp.click_captcha() if getattr(sb, 'cdp', None) else None)  # 再次尝试点击 Turnstile 验证
+                            sb.sleep(4)
+                        except Exception as e:
+                            print(f"⚠️ 兜底点击失败: {e}")
+                        if not turnstile_token(sb):
+                            print("❌ Turnstile 未拿到 token，不提交登录，刷新重试")
+                            sb.sleep(5)
+                            continue
+                else:
+                    print("ℹ️ 未检测到 Turnstile")
+                sb.sleep(1)
+                sb.click('button[type="submit"]') # 点击登录按钮
+                print("🖱️ 提交登录按钮")
+                sb.sleep(6)  # 等待页面加载
+                sb.wait_for_ready_state_complete()
+                sb.open(f"{BASE_URL}/dash/billings")
+                sb.wait_for_ready_state_complete()
+                sb.sleep(3)
+                current_url = sb.get_current_url()
+                current_title = sb.get_title()
+                print(f"📝 当前URL: {current_url}, Title: {current_title}")
+
+                if "/dash/billings" in current_url and "/login" not in current_url and "error=" not in current_url:
+                    login_ok = True
+                    print("✅ Password 登录成功,当前已到达账单页")
+                    break
+                else:
+                    print(f"❌ Password 登录后仍未到达账单页，当前URL: {current_url}")
+                    sb.sleep(5)
+              except Exception as e:
+                    print(f"❌ Password 登录过程异常: {type(e).__name__}: {str(e)[:150]}")
+                    sb.sleep(5)
+
+        if not login_ok:
+            send_telegram_message(format_notification("❌ 登录失败", error="Password 登录失败"))
+            raise SystemExit(1)
+
+        # 提取当前到期日期
+        sb.sleep(3)
+        try:
+            page_source = sb.get_page_text() + "\n" + sb.get_page_source()
+        except Exception:
+            page_source = sb.get_page_source()
+        current_expiry = get_expiry_from_dom(sb) or extract_expiry_date(page_source)
+        if current_expiry:
+            print(f"📅 当前到期日期: {current_expiry}")
+        else:
+            print("⚠️ 未能提取当前到期日期")
+
+        # 寻找外部续期按钮
+        outer_renew_selector = None
+        countdown_text = None
+        possible_selectors = [
+            'type:button("续期免费套餐")',
+            'button:contains("续期免费套餐")',
+            'type:button("Renew free plan")',
+            'button:contains("Renew free plan")',
+            '[class*="btn btn-primary btn-sm"]',
+        ]
+
+        for selector in possible_selectors:
+            try:
+                if sb.is_element_visible(selector):
+                    button_text = sb.get_text(selector)
+                    # "Renew in HH:MM:SS" / "Renewal cooldown HH:MM:SS" 都表示冷却中, 时间为距可续期的剩余时长
+                    match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", button_text, re.I)
+                    if match:
+                        countdown_text = match.group(1) or match.group(2)
+                        print(f"⏳ 续期冷却中, 未到续期时间: '{button_text}'")
+                        break
+                    elif "Renew" in button_text or "续期" in button_text:
+                        outer_renew_selector = selector
+                        print(f"✅ 续期按钮可用: '{button_text}'")
+                        break
+            except Exception as e:
+                pass
+
+        # 点击外部续期按钮等待弹窗
+        if outer_renew_selector:
+            print("🔄 点击外部续期按钮，等待验证窗口...")
+            try:
+                sb.sleep(2)
+                sb.click(outer_renew_selector)
+                sb.sleep(15)  # 等待模态框加载，可能因网络因素加载慢
+            except Exception as e:
+                print(f"❌ 点击外部按钮失败: {e}")
+                send_telegram_message(format_notification("❌ 续期失败", error="点击外部续期按钮出错"))
+                raise SystemExit(1)
+
+            # 处理弹窗中的 Turnstile
+            turnstile_passed = True  # 未检测到 Turnstile 时视为无需验证
+            if wait_turnstile_present(sb):
+                turnstile_passed = handle_turnstile(sb)
+                if not turnstile_passed:
+                    print("❌ Turnstile 验证失败，尝试兜底点击...")
+                    try:
+                        (sb.cdp.click_captcha() if getattr(sb, 'cdp', None) else None)  # 再次尝试点击 Turnstile 验证
+                        sb.sleep(4)
+                        turnstile_passed = bool(turnstile_token(sb))
+                    except Exception as e:
+                        print(f"⚠️ 兜底点击失败: {e}")
+                    # sb.save_screenshot("turnstile_failed.png")
+            else:
+                print("ℹ️ 未检测到 Turnstile")
+
+            if not turnstile_passed:
+                print("❌ Turnstile 验证最终未通过，脚本退出")
+                send_telegram_message(format_notification("❌ 续期失败", error="Turnstile 验证未通过"))
+                raise SystemExit(1)
+
+            # 点击续期按钮
+            print("⏳ 等待续期按钮可用并点击...")
+            time.sleep(5) 
+
+            modal_button_clicked = False
+            try:
+                selector = 'div[role="dialog"] button.btn-primary' 
+                sb.click(selector, timeout=8)
+                modal_button_clicked = True
+                print("✅ 已点击续期按钮")
+            except Exception as e:
+                print(f"续期按钮点击失败: {e}")
+
+            sb.sleep(5)
+            sb.refresh()
+            print("⏳ 等待新的过期时间...")
+            sb.wait_for_ready_state_complete()
+            sb.sleep(3)
+
+            # 提取新的到期日期和倒计时
+            try:
+                new_page_text = sb.get_page_text() + "\n" + sb.get_page_source()
+            except Exception:
+                new_page_text = sb.get_page_source()
+            new_expiry = get_expiry_from_dom(sb) or extract_expiry_date(new_page_text)
+            new_match = re.search(r"(?:Renewal cooldown|Renew in)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", new_page_text)
+            if new_match:
+                new_countdown = new_match.group(1) or new_match.group(2)
+                print(f"✅ 续期成功！新的倒计时: {new_countdown}")
+                if new_expiry:
+                    print(f"📅 新的到期日期: {new_expiry}")
+                send_telegram_message(
+                    format_notification(
+                        "✅ 续期成功",
+                        extra=f"⏱️ 可续期时间: {format_countdown(new_countdown)}后",
+                        expiry_date=new_expiry or "（未获取到）"
+                    )
+                )
+            else:
+                if new_expiry and new_expiry != current_expiry:
+                    print(f"✅ 续期成功，到期日期已更新为: {new_expiry}")
+                    send_telegram_message(
+                        format_notification(
+                            "✅ 续期成功",
+                            extra="到期日期已更新",
+                            expiry_date=new_expiry
+                        )
+                    )
+                else:
+                    print("⚠️ 续期结果未知，到期日期未变化，请手动检查")
+                    send_telegram_message(
+                        format_notification(
+                            "⚠️ 续期可能未成功",
+                            extra="请登录后台检查",
+                            expiry_date=current_expiry or "（未获取到）"
+                        )
+                    )
+                    raise SystemExit(1)
+
+        else:
+            if countdown_text:
+                friendly = format_countdown(countdown_text)
+                print(f"⏳ 未到续期时间，倒计时: {countdown_text} ({friendly})")
+                send_telegram_message(
+                    format_notification(
+                        "⏳ 未到续期时间",
+                        extra=f"⏱️ 可续期时间: {friendly}后",
+                        expiry_date=current_expiry or "（未获取到）"
+                    )
+                )
+            else:
+                print("❌ 未找到续期按钮或倒计时，状态未知，判定失败")
+                send_telegram_message(
+                    format_notification(
+                        "❌ 续期失败",
+                        error="未找到续期按钮或倒计时，状态未知",
+                        expiry_date=current_expiry or "（未获取到）"
+                    )
+                )
+                raise SystemExit(1)
+
+        print("🏁 脚本执行完毕")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
