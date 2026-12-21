@@ -176,6 +176,12 @@ async def main():
             except Exception:
                 pass
             await tab.sleep(5)
+            pre = unwrap(await tab.evaluate(
+                "(()=>{var bs=document.querySelectorAll('button,a');"
+                "for(var i=0;i<bs.length;i++){if(bs[i].innerText&&bs[i].innerText.includes('Sign in with email')){bs[i].click();return 'clicked-signin';}}"
+                "return 'no-signin-btn';})()", return_by_value=True))
+            print(f"🖱️ Sign in with email 入口: {pre}")
+            await tab.sleep(random.uniform(2, 4))
             email_el = None
             for _ in range(10):
                 email_el = await tab.select('input[type="email"]', timeout=3)
@@ -192,7 +198,7 @@ async def main():
             await tab.sleep(random.uniform(0.8, 1.6))
             clicked = unwrap(await tab.evaluate(
                 "(()=>{var bs=document.querySelectorAll('button');"
-                "for(var i=0;i<bs.length;i++){if(bs[i].innerText.includes('Continue with email')){bs[i].click();return 'clicked';}}"
+                "for(var i=0;i<bs.length;i++){if(bs[i].innerText.includes('Continue with email')||bs[i].innerText.includes('Sign in with email')){bs[i].click();return 'clicked';}}"
                 "return 'not-found';})()", return_by_value=True))
             print(f"🖱️ Continue with email: {clicked}")
             await tab.sleep(random.uniform(2, 4))
