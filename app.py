@@ -363,12 +363,91 @@ def get_expiry_from_dom(sb) -> str:
             pass
     return None
 
+
+# --- VPNGate 接入：用家庭/大学 IP 出口过 CF 盾 ---
+def connect_vpngate(max_try=6):
+    import base64 as _b64
+    print("🌐 VPNGate: 拉取服务器列表...")
+    try:
+        r = requests.get("https://www.vpngate.net/api/iphone/",
+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=90)
+        text = r.text
+    except Exception as e:
+        print(f"❌ VPNGate 列表拉取失败: {e}")
+        return False
+    rows = []
+    for line in text.splitlines():
+        if line.startswith("*") or line.startswith("#") or "," not in line:
+            continue
+        parts = line.split(",", 14)
+        if len(parts) < 15:
+            continue
+        try:
+            score = int(parts[2]); ping = int(parts[3])
+        except Exception:
+            continue
+        if score > 0 and ping > 0:
+            rows.append((score, parts))
+    rows.sort(key=lambda x: -x[0])
+    print(f"🌐 VPNGate: 共 {len(rows)} 台可用服务器")
+    if not rows:
+        return False
+    # 确保 openvpn 已安装
+    if subprocess.run(["which", "openvpn"], capture_output=True).returncode != 0:
+        print("📦 安装 openvpn...")
+        subprocess.run(["sudo", "apt-get", "update", "-qq"], check=False)
+        subprocess.run(["sudo", "apt-get", "install", "-y", "-qq", "openvpn"], check=False)
+    try:
+        before_ip = requests.get("https://api.ipify.org", timeout=15).text.strip()
+    except Exception:
+        before_ip = ""
+    print(f"📍 连接前出口IP: {before_ip}")
+    # 优先 JP/US/KR 高分，混排尝试
+    candidates = [r for r in rows if r[1][6] in ("JP", "US", "KR", "TW", "SG")][:max_try] or rows[:max_try]
+    for score, parts in candidates:
+        host, ip, country = parts[0], parts[1], parts[5]
+        print(f"🔌 尝试 VPNGate {host} {country} {ip} score={score}")
+        try:
+            cfg = _b64.b64decode(parts[14]).decode("utf-8", "ignore")
+        except Exception:
+            continue
+        # 安全过滤：去掉脚本执行类指令
+        safe = []
+        for ln in cfg.splitlines():
+            low = ln.strip().lower()
+            if low.startswith(("up ", "down ", "plugin", "script-security", "route-up", "ipchange")):
+                continue
+            safe.append(ln)
+        with open("/tmp/vpngate.ovpn", "w") as f:
+            f.write("\n".join(safe))
+        subprocess.run(["sudo", "pkill", "-f", "openvpn"], check=False)
+        time.sleep(2)
+        subprocess.run(["sudo", "openvpn", "--config", "/tmp/vpngate.ovpn",
+                        "--daemon", "--log", "/tmp/openvpn.log",
+                        "--connect-timeout", "20", "--connect-retry-max", "1"],
+                       check=False)
+        for _ in range(12):
+            time.sleep(3)
+            try:
+                now_ip = requests.get("https://api.ipify.org", timeout=10).text.strip()
+            except Exception:
+                now_ip = ""
+            if now_ip and now_ip != before_ip:
+                print(f"✅ VPNGate 已连接，出口IP: {now_ip} ({country})")
+                return True
+        print(f"⚠️ {host} 未连通，换下一台")
+    print("❌ VPNGate 全部尝试失败")
+    return False
+
 # 主流程
 def main():
     print("#" * 25)
     print("   Bot-hosting 自动续期")
     print("#" * 25)
 
+    if os.environ.get("USE_VPNGATE", "true").lower() == "true":
+        if connect_vpngate():
+            os.environ["IS_PROXY"] = "false"
     IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
     PROXY_SERVER = os.environ.get("PROXY_SERVER", "").strip() or "http://127.0.0.1:1080"
     HEADLESS = os.environ.get("HEADLESS", "false").lower() == "true" 
