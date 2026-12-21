@@ -90,7 +90,25 @@ async def main():
         print("🌐 未使用代理（直连）")
     exe = shutil.which("google-chrome") or shutil.which("google-chrome-stable") or shutil.which("chromium") or shutil.which("chromium-browser")
     print(f"Chrome 路径: {exe}")
-    browser = await uc.start(headless=False, browser_args=args, no_sandbox=True, browser_executable_path=exe)
+    try:
+        print(subprocess.check_output([exe, "--version"], text=True).strip())
+    except Exception as e:
+        print(f"Chrome 版本获取失败: {e}")
+    browser = None
+    for label, kwargs in [
+        ("headed", dict(headless=False, browser_args=args, no_sandbox=True, browser_executable_path=exe)),
+        ("headless", dict(headless=True, browser_args=args, no_sandbox=True, browser_executable_path=exe)),
+        ("minimal", dict(headless=True, no_sandbox=True)),
+    ]:
+        try:
+            print(f"尝试启动浏览器: {label}")
+            browser = await uc.start(**kwargs)
+            print(f"✅ 浏览器启动成功: {label}")
+            break
+        except Exception as e:
+            print(f"⚠️ {label} 启动失败: {type(e).__name__}: {str(e)[:200]}")
+    if browser is None:
+        print("❌ 浏览器启动全部失败"); sys.exit(1)
     try:
         tab = await browser.get(f"{BASE}/login")
         login_ok = False
