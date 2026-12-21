@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Bot-Hosting 自动续期（nodriver 版）"""
-import asyncio, os, re, sys, time, random, subprocess
+import asyncio, os, re, sys, time, random, subprocess, shutil
 
 try:
     import nodriver as uc
@@ -88,7 +88,9 @@ async def main():
         args.append(f"--proxy-server={PROXY}")
     else:
         print("🌐 未使用代理（直连）")
-    browser = await uc.start(headless=False, browser_args=args, sandbox=False)
+    exe = shutil.which("google-chrome") or shutil.which("google-chrome-stable") or shutil.which("chromium") or shutil.which("chromium-browser")
+    print(f"Chrome 路径: {exe}")
+    browser = await uc.start(headless=False, browser_args=args, no_sandbox=True, browser_executable_path=exe)
     try:
         tab = await browser.get(f"{BASE}/login")
         login_ok = False
