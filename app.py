@@ -192,6 +192,16 @@ async def main():
                 "+' inputs='+document.querySelectorAll('input').length;})()",
                 return_by_value=True))
             print(f"   [diag-hit] {hit}")
+            inputs_info = unwrap(await tab.evaluate(
+                "(()=>{var out=[];var els=document.querySelectorAll('input');"
+                "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();"
+                "out.push(els[i].type+'/'+(els[i].name||'')+' '+Math.round(r.width)+'x'+Math.round(r.height)"
+                "+' vis='+getComputedStyle(els[i]).visibility+' disp='+getComputedStyle(els[i]).display);}"
+                "var btns=document.querySelectorAll('button');var bo=[];"
+                "for(var i=0;i<btns.length;i++){bo.push((btns[i].innerText||'').trim().slice(0,30)+' dis='+btns[i].disabled);}"
+                "return out.join(' ; ')+' || buttons: '+bo.join(' ; ');})()",
+                return_by_value=True))
+            print(f"   [diag-inputs] {inputs_info}")
             try:
                 el = await tab.find("Sign in with email", timeout=5)
                 if el:
