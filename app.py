@@ -95,10 +95,13 @@ async def handle_turnstile(tab, tag):
                     "d.style.cssText='position:fixed;left:20px;top:20px;z-index:999999;background:#fff;padding:10px';"
                     "document.body.appendChild(d);window.__ts_token='';"
                     "try{window.__ts_id=window.turnstile.render('#manual-ts',{sitekey:'0x4AAAAAADQmbqPdInKayDXc',"
-                    "callback:function(t){window.__ts_token=t;}});window.__ts_rendered=true;return 'rendered '+window.__ts_id;}"
+                    "callback:function(t){window.__ts_token=t;},'error-callback':function(c){window.__ts_err=c;},'expired-callback':function(){window.__ts_err='expired';}});window.__ts_rendered=true;try{window.turnstile.execute(window.__ts_id);}catch(e){}return 'rendered+execute '+window.__ts_id;}"
                     "catch(e){return 'err '+e}})()",
                     return_by_value=True))
                 print(f"   [diag] 手动渲染: {rendered}")
+                err = unwrap(await tab.evaluate("window.__ts_err||''", return_by_value=True))
+                if err:
+                    print(f"   [diag] Turnstile 错误码: {err}")
             except Exception as e:
                 print(f"   [diag-el] 失败: {e}")
             try:
