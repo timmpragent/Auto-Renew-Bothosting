@@ -99,18 +99,22 @@ async def main():
     except Exception as e:
         print(f"Chrome 版本获取失败: {e}")
     browser = None
+    import tempfile
     for label, kwargs in [
         ("headed", dict(headless=False, browser_args=args, no_sandbox=True, browser_executable_path=exe)),
         ("headless", dict(headless=True, browser_args=args, no_sandbox=True, browser_executable_path=exe)),
-        ("minimal", dict(headless=True, no_sandbox=True)),
     ]:
-        try:
-            print(f"尝试启动浏览器: {label}")
-            browser = await uc.start(**kwargs)
-            print(f"✅ 浏览器启动成功: {label}")
+        for i in range(1, 4):
+            try:
+                print(f"尝试启动浏览器: {label} 第{i}次")
+                browser = await uc.start(user_data_dir=tempfile.mkdtemp(prefix="bh-chrome-"), **kwargs)
+                print(f"✅ 浏览器启动成功: {label}")
+                break
+            except Exception as e:
+                print(f"⚠️ {label} 第{i}次启动失败: {type(e).__name__}: {str(e)[:200]}")
+                await asyncio.sleep(3)
+        if browser is not None:
             break
-        except Exception as e:
-            print(f"⚠️ {label} 启动失败: {type(e).__name__}: {str(e)[:200]}")
     if browser is None:
         print("❌ 浏览器启动全部失败"); sys.exit(1)
     try:
