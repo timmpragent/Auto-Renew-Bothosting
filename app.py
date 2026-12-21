@@ -277,7 +277,25 @@ def solve_turnstile(sb, timeout=90, tag="Turnstile", first_wait=8) -> bool:
 
 def handle_turnstile(sb) -> bool:
     print("🛡️ 处理 Turnstile 验证...")
-    return solve_turnstile(sb, timeout=90, tag="Turnstile", first_wait=8)
+    # 优先用 SeleniumBase UC 官方方法（CDP 点击 / PyAutoGUI 点击），比坐标点击更不易被判机器人
+    for name in ("solve_captcha", "uc_gui_click_captcha", "uc_gui_handle_captcha"):
+        if turnstile_token(sb):
+            print("✅ Turnstile已通过(已获取 token)")
+            return True
+        fn = getattr(sb, name, None)
+        if not fn:
+            continue
+        try:
+            print(f"🖱️ 尝试 {name} ...")
+            fn()
+            for _ in range(10):
+                sb.sleep(2)
+                if turnstile_token(sb):
+                    print(f"✅ {name} 后 Turnstile已通过")
+                    return True
+        except Exception as e:
+            print(f"⚠️ {name} 出错: {type(e).__name__}: {str(e)[:120]}")
+    return solve_turnstile(sb, timeout=60, tag="Turnstile", first_wait=5)
     
 # 获取当前出口ip
 def get_current_ip(proxy_server: str = "") -> str:
@@ -379,7 +397,7 @@ def main():
               try:
                 print(f"🔁 登录尝试 {attempt}/3")
                 print(f"🌐 访问 {BASE_URL}/login")
-                sb.open(f"{BASE_URL}/login")
+                (sb.uc_open_with_reconnect(f"{BASE_URL}/login", reconnect_time=4) if hasattr(sb, "uc_open_with_reconnect") else sb.open(f"{BASE_URL}/login"))
                 sb.wait_for_ready_state_complete()
                 sb.sleep(3)
                 sb.click('button[type="submit"]') # 点击 Continue with email 按钮
