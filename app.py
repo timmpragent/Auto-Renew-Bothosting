@@ -175,7 +175,12 @@ async def main():
                 await btn.mouse_click()
             except Exception:
                 pass
-            await tab.sleep(5)
+            print("⏳ 点击 Continue 后等待 12 秒让 Turnstile 渲染")
+            await tab.sleep(12)
+            d = unwrap(await tab.evaluate(
+                "'iframes='+document.querySelectorAll('iframe').length+' ts='+typeof window.turnstile",
+                return_by_value=True))
+            print(f"   [diag-after-continue] {d}")
             coords = unwrap(await tab.evaluate(
                 "(()=>{var els=document.querySelectorAll('button,a,[role=button],div,span');var best=null;"
                 "for(var i=0;i<els.length;i++){var t=(els[i].innerText||'').trim();"
