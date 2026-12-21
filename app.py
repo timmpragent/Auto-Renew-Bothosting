@@ -4,10 +4,10 @@
 import asyncio, os, re, sys, time, random, subprocess, shutil
 
 try:
-    import nodriver as uc
+    import zendriver as uc
 except ImportError:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "nodriver"])
-    import nodriver as uc
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "zendriver"])
+    import zendriver as uc
 
 EMAIL = os.environ.get("EMAIL") or ""
 PASSWORD = os.environ.get("PASSWORD") or ""
@@ -131,7 +131,7 @@ async def expiry(tab):
     return (m.group(1) if m else None), text
 
 async def main():
-    print("Bot-hosting 自动续期 (nodriver)")
+    print("Bot-hosting 自动续期 (zendriver)")
     args = ["--window-size=1366,900", "--lang=zh-CN", "--no-sandbox", "--disable-dev-shm-usage"]
     if IS_PROXY:
         print(f"🔗 挂载代理: {PROXY}")
