@@ -130,11 +130,21 @@ async def main():
             except Exception:
                 pass
             await tab.sleep(5)
-            email_el = await tab.select('input[type="email"]', timeout=15)
+            email_el = pw_el = None
+            for _ in range(10):
+                email_el = await tab.select('input[type="email"]', timeout=3)
+                pw_el = await tab.select('input[type="password"]', timeout=3)
+                if email_el and pw_el:
+                    break
+                await tab.sleep(2)
+            if not (email_el and pw_el):
+                diag = unwrap(await tab.evaluate("location.href+' | '+document.title+' | '+(document.body?document.body.innerText.slice(0,200):'')", return_by_value=True))
+                print(f"⚠️ 登录表单未找到 email={bool(email_el)} pw={bool(pw_el)} 页面: {diag}")
+                await tab.sleep(5)
+                continue
             await email_el.click()
             await email_el.send_keys(EMAIL)
             await tab.sleep(random.uniform(0.8, 1.6))
-            pw_el = await tab.select('input[type="password"]', timeout=10)
             await pw_el.click()
             await pw_el.send_keys(PASSWORD)
             await tab.sleep(random.uniform(1.5, 3))
