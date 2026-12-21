@@ -22,12 +22,16 @@ if not (EMAIL and PASSWORD):
 
 DATE_RE = r"(\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})"
 
+def unwrap(v):
+    return getattr(v, "value", v)
+
 async def token(tab):
     try:
         v = await tab.evaluate(
             "(()=>{try{if(window.turnstile&&window.turnstile.getResponse){var t=window.turnstile.getResponse();if(t)return t;}}catch(e){}"
             "var el=document.querySelector('input[name=\"cf-turnstile-response\"]');return el?(el.value||''):'';})()",
             return_by_value=True)
+        v = unwrap(v)
         return v if isinstance(v, str) else ""
     except Exception:
         return ""
@@ -39,12 +43,12 @@ async def handle_turnstile(tab, tag):
             print(f"✅ {tag} Turnstile已通过"); return True
         # 定位 widget 并真人式点击复选框位置
         try:
-            coords = await tab.evaluate(
+            coords = unwrap(await tab.evaluate(
                 "(()=>{var els=document.querySelectorAll('iframe[src*=\"challenges.cloudflare.com\"],.cf-turnstile');"
                 "for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();"
                 "if(r.width>50&&r.height>20){els[i].scrollIntoView({block:'center'});"
                 "var r2=els[i].getBoundingClientRect();return Math.round(r2.x+30)+','+Math.round(r2.y+r2.height/2);}}return '';})()",
-                return_by_value=True)
+                return_by_value=True))
         except Exception:
             coords = ""
         if coords and "," in str(coords):
@@ -74,7 +78,7 @@ async def handle_turnstile(tab, tag):
 
 async def expiry(tab):
     try:
-        text = await tab.evaluate("document.body.innerText", return_by_value=True) or ""
+        text = unwrap(await tab.evaluate("document.body.innerText", return_by_value=True)) or ""
     except Exception:
         text = ""
     m = re.search(DATE_RE + r"\s*到期", text) or re.search(r"到期\s*[:\-]?\s*" + DATE_RE, text)
@@ -140,7 +144,7 @@ async def main():
             await tab.sleep(7)
             await tab.get(f"{BASE}/dash/billings")
             await tab.sleep(4)
-            url = await tab.evaluate("location.href", return_by_value=True)
+            url = unwrap(await tab.evaluate("location.href", return_by_value=True))
             print(f"📝 当前URL: {url}")
             if url and "/dash/billings" in url and "/login" not in url:
                 login_ok = True
