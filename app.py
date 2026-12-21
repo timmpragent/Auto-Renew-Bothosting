@@ -92,10 +92,10 @@ async def handle_turnstile(tab, tag):
                 rendered = unwrap(await tab.evaluate(
                     "(()=>{if(window.__ts_rendered)return 'already';"
                     "var d=document.createElement('div');d.id='manual-ts';"
-                    "d.style.cssText='position:fixed;left:20px;top:20px;z-index:999999;background:#fff;padding:10px';"
+                    "d.style.cssText='position:fixed;left:20px;top:20px;z-index:999999;background:#fff;padding:10px;width:320px;height:80px;min-height:65px';"
                     "document.body.appendChild(d);window.__ts_token='';"
                     "try{window.__ts_id=window.turnstile.render('#manual-ts',{sitekey:'0x4AAAAAADQmbqPdInKayDXc',"
-                    "callback:function(t){window.__ts_token=t;},'error-callback':function(c){window.__ts_err=c;},'expired-callback':function(){window.__ts_err='expired';}});window.__ts_rendered=true;try{window.turnstile.execute(window.__ts_id);}catch(e){}return 'rendered+execute '+window.__ts_id;}"
+                    "appearance:'always',execution:'render',callback:function(t){window.__ts_token=t;},'error-callback':function(c){window.__ts_err=c;},'expired-callback':function(){window.__ts_err='expired';}});window.__ts_rendered=true;try{window.turnstile.execute(window.__ts_id);}catch(e){}return 'rendered+execute '+window.__ts_id;}"
                     "catch(e){return 'err '+e}})()",
                     return_by_value=True))
                 print(f"   [diag] 手动渲染: {rendered}")
