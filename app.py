@@ -89,6 +89,16 @@ async def handle_turnstile(tab, tag):
                 print(f"   [diag-el] {info}")
                 await tab.evaluate("try{window.turnstile&&window.turnstile.execute&&window.turnstile.execute()}catch(e){}")
                 print("   [diag] 已调用 turnstile.execute()")
+                rendered = unwrap(await tab.evaluate(
+                    "(()=>{if(window.__ts_rendered)return 'already';"
+                    "var d=document.createElement('div');d.id='manual-ts';"
+                    "d.style.cssText='position:fixed;left:20px;top:20px;z-index:999999;background:#fff;padding:10px';"
+                    "document.body.appendChild(d);window.__ts_token='';"
+                    "try{window.__ts_id=window.turnstile.render('#manual-ts',{sitekey:'0x4AAAAAADQmbqPdInKayDXc',"
+                    "callback:function(t){window.__ts_token=t;}});window.__ts_rendered=true;return 'rendered '+window.__ts_id;}"
+                    "catch(e){return 'err '+e}})()",
+                    return_by_value=True))
+                print(f"   [diag] 手动渲染: {rendered}")
             except Exception as e:
                 print(f"   [diag-el] 失败: {e}")
             try:
@@ -100,6 +110,10 @@ async def handle_turnstile(tab, tag):
                 pass
         for _ in range(8):
             await tab.sleep(2)
+            extra = unwrap(await tab.evaluate("window.__ts_token||''", return_by_value=True))
+            if extra:
+                print(f"✅ {label} Turnstile 已通过（手动渲染）")
+                return True
             if await token(tab):
                 print(f"✅ {tag} Turnstile已通过"); return True
     print(f"❌ {tag} Turnstile未通过")
