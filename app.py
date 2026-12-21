@@ -413,7 +413,7 @@ def main():
                     if not handle_turnstile(sb):
                         print("❌ 登录界面的 Turnstile 验证失败，尝试兜底点击...")
                         try:
-                            sb.cdp.click_captcha()  # 再次尝试点击 Turnstile 验证
+                            (sb.cdp.click_captcha() if getattr(sb, 'cdp', None) else None)  # 再次尝试点击 Turnstile 验证
                             sb.sleep(4)
                         except Exception as e:
                             print(f"⚠️ 兜底点击失败: {e}")
@@ -509,7 +509,7 @@ def main():
                 if not turnstile_passed:
                     print("❌ Turnstile 验证失败，尝试兜底点击...")
                     try:
-                        sb.cdp.click_captcha()  # 再次尝试点击 Turnstile 验证
+                        (sb.cdp.click_captcha() if getattr(sb, 'cdp', None) else None)  # 再次尝试点击 Turnstile 验证
                         sb.sleep(4)
                         turnstile_passed = bool(turnstile_token(sb))
                     except Exception as e:
