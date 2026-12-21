@@ -80,6 +80,18 @@ async def handle_turnstile(tab, tag):
             except Exception as e:
                 print(f"   [diag] 失败: {e}")
             try:
+                info = unwrap(await tab.evaluate(
+                    "(()=>{var els=document.querySelectorAll('[class*=turnstile],[id*=turnstile],input[name=\"cf-turnstile-response\"]');"
+                    "var out=[];for(var i=0;i<els.length;i++){var r=els[i].getBoundingClientRect();"
+                    "out.push(els[i].tagName+' class='+(els[i].className||'')+' id='+(els[i].id||'')+' '+Math.round(r.width)+'x'+Math.round(r.height)"
+                    "+' sitekey='+(els[i].getAttribute('data-sitekey')||''));}return out.join(' ; ');})()",
+                    return_by_value=True))
+                print(f"   [diag-el] {info}")
+                await tab.evaluate("try{window.turnstile&&window.turnstile.execute&&window.turnstile.execute()}catch(e){}")
+                print("   [diag] 已调用 turnstile.execute()")
+            except Exception as e:
+                print(f"   [diag-el] 失败: {e}")
+            try:
                 el = await tab.select('iframe[src*="challenges.cloudflare.com"]', timeout=3)
                 if el:
                     print("🖱️ 直接点击 Turnstile iframe 元素")
