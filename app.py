@@ -178,9 +178,7 @@ async def main():
             await pw_el.send_keys(PASSWORD)
             await tab.sleep(random.uniform(1.5, 3))
             if not await handle_turnstile(tab, "登录"):
-                print("❌ Turnstile 未拿到 token，不提交登录，刷新重试")
-                await tab.sleep(5)
-                continue
+                print("⚠️ Turnstile 未拿到 token，仍提交登录试一次（可能是隐形验证，提交时触发）")
             btn = await tab.select('button[type="submit"]', timeout=10)
             await btn.mouse_click()
             print("🖱️ 提交登录")
