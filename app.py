@@ -82,13 +82,13 @@ async def expiry(tab):
 
 async def main():
     print("Bot-hosting 自动续期 (nodriver)")
-    args = ["--window-size=1366,900", "--lang=zh-CN"]
+    args = ["--window-size=1366,900", "--lang=zh-CN", "--no-sandbox", "--disable-dev-shm-usage"]
     if IS_PROXY:
         print(f"🔗 挂载代理: {PROXY}")
         args.append(f"--proxy-server={PROXY}")
     else:
         print("🌐 未使用代理（直连）")
-    browser = await uc.start(headless=False, browser_args=args)
+    browser = await uc.start(headless=False, browser_args=args, sandbox=False)
     try:
         tab = await browser.get(f"{BASE}/login")
         login_ok = False
