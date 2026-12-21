@@ -69,6 +69,23 @@ async def handle_turnstile(tab, tag):
                     pass
         else:
             print("⚠️ 未定位到 Turnstile widget，等待加载")
+            try:
+                diag = unwrap(await tab.evaluate(
+                    "location.href+' | '+document.title+' | iframes='+document.querySelectorAll('iframe').length"
+                    "+' | ts='+document.querySelectorAll('[class*=turnstile],[id*=turnstile],input[name=\"cf-turnstile-response\"]').length"
+                    "+' | window.turnstile='+typeof window.turnstile"
+                    "+' | body='+(document.body?document.body.innerText.slice(0,160):'')",
+                    return_by_value=True))
+                print(f"   [diag] {diag}")
+            except Exception as e:
+                print(f"   [diag] 失败: {e}")
+            try:
+                el = await tab.select('iframe[src*="challenges.cloudflare.com"]', timeout=3)
+                if el:
+                    print("🖱️ 直接点击 Turnstile iframe 元素")
+                    await el.mouse_click()
+            except Exception:
+                pass
         for _ in range(8):
             await tab.sleep(2)
             if await token(tab):
