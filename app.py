@@ -149,7 +149,13 @@ async def main():
                 await page.keyboard.press("Enter")
             await asyncio.sleep(8)
             print(f"📝 当前URL: {page.url}")
-            if "/dash" in page.url:
+            await page.goto("https://bot-hosting.net/dash/billings",
+                            wait_until="domcontentloaded", timeout=60000)
+            await asyncio.sleep(5)
+            print(f"📝 账单页URL: {page.url}")
+            btext = await body_text(page)
+            print(f"📝 账单页摘要: {btext[:300]!r}")
+            if "/dash/billings" in page.url and "login" not in page.url:
                 logged_in = True
                 break
             print("❌ 登录后未到达账单页")
@@ -159,9 +165,6 @@ async def main():
             sys.exit(1)
 
         print("✅ Password 登录成功")
-        await page.goto("https://bot-hosting.net/dash/billings",
-                        wait_until="domcontentloaded", timeout=60000)
-        await asyncio.sleep(5)
         text = await body_text(page)
         expiry = parse_expiry(text)
         print(f"📅 当前到期日期: {expiry}")
