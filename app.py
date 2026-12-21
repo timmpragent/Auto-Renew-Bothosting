@@ -141,6 +141,7 @@ function boxFromTokenInput() {
 }
 var hit = findWidget(document) || boxFromTokenInput();
 if (!hit) return null;
+try { hit.scrollIntoView({block: 'center'}); } catch (e) {}
 var hr = hit.getBoundingClientRect();
 return {cx: Math.round(hr.x + 30), cy: Math.round(hr.y + hr.height / 2)};
 """
@@ -268,7 +269,7 @@ def solve_turnstile(sb, timeout=90, tag="Turnstile", first_wait=8) -> bool:
             clicks += 1
             print(f"🖱️ 第 {clicks} 次点击 Turnstile 验证框...")
             click_turnstile(sb)
-            next_click = time.time() + 10 + random.uniform(0, 3)
+            next_click = time.time() + 15 + random.uniform(0, 5)
         time.sleep(2)
     ok = bool(turnstile_token(sb))
     print(f"{'✅' if ok else '❌'} {tag}{'已通过' if ok else '未通过'}")
@@ -374,7 +375,9 @@ def main():
         # 账号密码登录（密码不过期，唯一登录方式；整段兜异常，失败只标记 login_ok=False 走统一失败通知）
         if EMAIL and PASSWORD:
             print("🚀 启动浏览器...")
-            try:
+            for attempt in range(1, 4):
+              try:
+                print(f"🔁 登录尝试 {attempt}/3")
                 print(f"🌐 访问 {BASE_URL}/login")
                 sb.open(f"{BASE_URL}/login")
                 sb.wait_for_ready_state_complete()
@@ -396,7 +399,10 @@ def main():
                             sb.sleep(4)
                         except Exception as e:
                             print(f"⚠️ 兜底点击失败: {e}")
-                        # sb.save_screenshot("turnstile_failed.png")
+                        if not turnstile_token(sb):
+                            print("❌ Turnstile 未拿到 token，不提交登录，刷新重试")
+                            sb.sleep(5)
+                            continue
                 else:
                     print("ℹ️ 未检测到 Turnstile")
                 sb.sleep(1)
@@ -414,14 +420,17 @@ def main():
                 if "/dash/billings" in current_url and "/login" not in current_url and "error=" not in current_url:
                     login_ok = True
                     print("✅ Password 登录成功,当前已到达账单页")
+                    break
                 else:
                     print(f"❌ Password 登录后仍未到达账单页，当前URL: {current_url}")
-            except Exception as e:
+                    sb.sleep(5)
+              except Exception as e:
                     print(f"❌ Password 登录过程异常: {type(e).__name__}: {str(e)[:150]}")
+                    sb.sleep(5)
 
         if not login_ok:
             send_telegram_message(format_notification("❌ 登录失败", error="Password 登录失败"))
-            return
+            raise SystemExit(1)
 
         # 提取当前到期日期
         sb.sleep(3)
@@ -451,9 +460,9 @@ def main():
                 if sb.is_element_visible(selector):
                     button_text = sb.get_text(selector)
                     # "Renew in HH:MM:SS" / "Renewal cooldown HH:MM:SS" 都表示冷却中, 时间为距可续期的剩余时长
-                    match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})", button_text, re.I)
+                    match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", button_text, re.I)
                     if match:
-                        countdown_text = match.group(1)
+                        countdown_text = match.group(1) or match.group(2)
                         print(f"⏳ 续期冷却中, 未到续期时间: '{button_text}'")
                         break
                     elif "Renew" in button_text or "续期" in button_text:
@@ -473,7 +482,7 @@ def main():
             except Exception as e:
                 print(f"❌ 点击外部按钮失败: {e}")
                 send_telegram_message(format_notification("❌ 续期失败", error="点击外部续期按钮出错"))
-                return
+                raise SystemExit(1)
 
             # 处理弹窗中的 Turnstile
             turnstile_passed = True  # 未检测到 Turnstile 时视为无需验证
@@ -494,7 +503,7 @@ def main():
             if not turnstile_passed:
                 print("❌ Turnstile 验证最终未通过，脚本退出")
                 send_telegram_message(format_notification("❌ 续期失败", error="Turnstile 验证未通过"))
-                return
+                raise SystemExit(1)
 
             # 点击续期按钮
             print("⏳ 等待续期按钮可用并点击...")
@@ -521,9 +530,9 @@ def main():
             except Exception:
                 new_page_text = sb.get_page_source()
             new_expiry = get_expiry_from_dom(sb) or extract_expiry_date(new_page_text)
-            new_match = re.search(r"(?:Renewal cooldown|Renew in)\s+(\d{1,2}:\d{2}:\d{2})", new_page_text)
+            new_match = re.search(r"(?:Renewal cooldown|Renew in)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", new_page_text)
             if new_match:
-                new_countdown = new_match.group(1)
+                new_countdown = new_match.group(1) or new_match.group(2)
                 print(f"✅ 续期成功！新的倒计时: {new_countdown}")
                 if new_expiry:
                     print(f"📅 新的到期日期: {new_expiry}")
@@ -553,6 +562,7 @@ def main():
                             expiry_date=current_expiry or "（未获取到）"
                         )
                     )
+                    raise SystemExit(1)
 
         else:
             if countdown_text:
