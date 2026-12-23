@@ -616,17 +616,21 @@ def main():
                 print(f"续期按钮点击失败: {e}")
 
             sb.sleep(5)
-            sb.refresh()
+            # 重新打开账单页再抓到期日，避免弹窗模板/源码里的旧日期干扰
+            try:
+                sb.open(BASE_URL + "/dash/billings")
+            except Exception:
+                sb.refresh()
             print("⏳ 等待新的过期时间...")
             sb.wait_for_ready_state_complete()
             sb.sleep(3)
 
-            # 提取新的到期日期和倒计时
+            # 只从可见文本提取新的到期日期和倒计时（源码含模板日期，会抓错）
             try:
-                new_page_text = sb.get_page_text() + "\n" + sb.get_page_source()
+                new_page_text = sb.get_page_text()
             except Exception:
-                new_page_text = sb.get_page_source()
-            new_expiry = get_expiry_from_dom(sb) or extract_expiry_date(new_page_text)
+                new_page_text = ""
+            new_expiry = extract_expiry_date(new_page_text) or get_expiry_from_dom(sb)
             new_match = re.search(r"(?:Renewal cooldown|Renew in)\s+(\d{1,2}:\d{2}:\d{2})|(\d{1,2}:\d{2}:\d{2})\s*后可续期", new_page_text)
             if new_match:
                 new_countdown = new_match.group(1) or new_match.group(2)
